@@ -2,6 +2,9 @@ package user_use_case
 
 import (
 	"time"
+	// Base de fusos embutida: sem zoneinfo na VPS um fuso como Manaus cairia
+	// em UTC-3 fixo e o corte das 23:59 sairia 1 h errado.
+	_ "time/tzdata"
 
 	"github.com/DemonHunter29/CheckUser/src/domain/entity"
 )
