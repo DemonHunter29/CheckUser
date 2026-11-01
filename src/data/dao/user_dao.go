@@ -29,9 +29,12 @@ func (u *userDAO) FindByUsername(ctx context.Context, username string) (*entity.
 		id = -1
 	}
 
+	var exibeData, exibeFuso string
 	expiresAt, err := u.getExpirationDate(ctx, username)
 	if err != nil {
 		expiresAt = time.Now().Add(time.Hour * 24 * 31)
+	} else if d, f, ok := exibicaoDe(username, expiresAt); ok {
+		exibeData, exibeFuso = d, f
 	}
 
 	limit := u.getConnectionLimit(ctx, username)
@@ -41,6 +44,8 @@ func (u *userDAO) FindByUsername(ctx context.Context, username string) (*entity.
 		Username:  username,
 		ExpiresAt: expiresAt,
 		Limit:     limit,
+		ExibeData: exibeData,
+		ExibeFuso: exibeFuso,
 	}
 	return user, nil
 }

@@ -75,11 +75,13 @@ func (c *CheckUserUseCase) Execute(ctx context.Context, username, deviceID strin
 		connections = user.Limit + 1
 	}
 
+	data, dias := Validade(user, time.Now())
+
 	return &CheckUserOutput{
 		ID:          user.ID,
 		Username:    user.Username,
-		ExpiresAt:   user.ExpiresAt.Format("02/01/2006"),
-		ExpiresDays: int(time.Until(user.ExpiresAt).Hours() / 24),
+		ExpiresAt:   data,
+		ExpiresDays: dias,
 		Limit:       user.Limit,
 		Connections: connections,
 	}, nil

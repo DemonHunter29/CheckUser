@@ -47,12 +47,14 @@ func (c *DetailUserUseCase) Execute(ctx context.Context, username string) (*Deta
 		connections = 0
 	}
 
+	data, dias := Validade(user, time.Now())
+
 	return &DetailUserOutput{
 		ID:          user.ID,
 		Username:    user.Username,
-		ExpiresAt:   user.ExpiresAt.Format("02/01/2006"),
+		ExpiresAt:   data,
 		Limit:       user.Limit,
-		ExpiresDays: int(time.Until(user.ExpiresAt).Hours() / 24),
+		ExpiresDays: dias,
 		Connections: connections,
 	}, nil
 }
