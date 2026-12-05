@@ -19,16 +19,23 @@ import (
 //	    "traffic_up": 22796,
 //	    "traffic_down": 49451,
 //	    "connected_at": "2026-04-14 19:56:59",
-//	    "last_seen_at": "2026-04-14 19:57:03"
+//	    "last_seen_at": "2026-04-14 19:57:03",
+//	    "stale_after_s": 70
 //	  }
 //	}
 type StatsEntry struct {
-	ID         string `json:"id"`
+	ID          string `json:"id"`
 	TrafficUp   int64  `json:"traffic_up"`
 	TrafficDown int64  `json:"traffic_down"`
 	ConnectedAt string `json:"connected_at"`
 	LastSeenAt  string `json:"last_seen_at"`
+	StaleAfterS int    `json:"stale_after_s"`
 }
+
+// Os horários são gravados na hora local da VPS, sem fuso. `stale_after_s` é
+// opcional: quem grava (horizon-proxy) usa pra dizer em quantos segundos sem
+// atualização a entrada deixa de valer; os servers antigos não escrevem o
+// campo e suas entradas continuam contando como sempre.
 
 // statsFileConnection conta conexões de um usuário pelos entries em um
 // stats.json externo. Usado pra DTProto e HCP — ambos compartilham o mesmo
@@ -37,6 +44,7 @@ type statsFileConnection struct {
 	path       string
 	staleAfter time.Duration // 0 = não ignorar por idade
 	next       contract.CountConnection
+	now        func() time.Time
 }
 
 // NewStatsFileConnection cria um counter que lê um stats.json no caminho
@@ -44,7 +52,7 @@ type statsFileConnection struct {
 // esse período (evita contar sessões zumbi se o stats.json não for
 // garbage-collected). Use 0 pra desativar.
 func NewStatsFileConnection(path string, staleAfter time.Duration) contract.CountConnection {
-	return &statsFileConnection{path: path, staleAfter: staleAfter}
+	return &statsFileConnection{path: path, staleAfter: staleAfter, now: time.Now}
 }
 
 func (s *statsFileConnection) SetNext(next contract.CountConnection) {
@@ -123,13 +131,25 @@ func (s *statsFileConnection) readFile() (map[string]StatsEntry, bool) {
 	return m, true
 }
 
+// isStale diz se a entrada deve ser ignorada por idade. O limite é o
+// `stale_after_s` da própria entrada, se vier; senão vale o staleAfter do
+// construtor (0 = nunca envelhece).
 func (s *statsFileConnection) isStale(e StatsEntry) bool {
-	if s.staleAfter <= 0 || e.LastSeenAt == "" {
+	limite := s.staleAfter
+	if e.StaleAfterS > 0 {
+		limite = time.Duration(e.StaleAfterS) * time.Second
+	}
+	if limite <= 0 || e.LastSeenAt == "" {
 		return false
 	}
-	t, err := time.Parse("2006-01-02 15:04:05", e.LastSeenAt)
+	// last_seen_at é hora local da VPS, sem fuso.
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", e.LastSeenAt, time.Local)
 	if err != nil {
 		return false
 	}
-	return time.Since(t) > s.staleAfter
+	agora := time.Now
+	if s.now != nil {
+		agora = s.now
+	}
+	return agora().Sub(t) > limite
 }
