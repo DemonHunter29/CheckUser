@@ -2,29 +2,42 @@ package dao
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 )
 
-// xrayConfigClients espelha apenas o que precisamos do config.json do Xray.
-// Funciona com vmess, vless e trojan (todos usam clients[].id + clients[].email).
-type xrayConfigClients struct {
+// configClientes espelha apenas o que precisamos do config.json do Xray e do
+// V2Ray. Funciona com vmess, vless e trojan (todos usam clients[].id +
+// clients[].email).
+type configClientes struct {
 	Inbounds []struct {
 		Settings struct {
-			Clients []struct {
-				ID    string `json:"id"`
-				Email string `json:"email"`
-			} `json:"clients"`
+			Clients []clienteProxy `json:"clients"`
 		} `json:"settings"`
 	} `json:"inbounds"`
 }
 
-// Locais padrão do config.json do Xray no Linux.
-var xrayConfigPaths = []string{
+type clienteProxy struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+// ConfigsXray são os locais padrão do config.json do Xray no Linux. É uma var
+// para os testes poderem trocar os caminhos.
+var ConfigsXray = []string{
 	"/usr/local/etc/xray/config.json",
 	"/etc/xray/config.json",
 	"/opt/xray/config.json",
+}
+
+// ConfigsV2Ray são os locais padrão do config.json do V2Ray, que tem o mesmo
+// formato de clientes.
+var ConfigsV2Ray = []string{
+	"/etc/v2ray/config.json",
+	"/usr/local/etc/v2ray/config.json",
 }
 
 // IsUUIDFormat retorna true se s tem o formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (36 chars).
@@ -48,7 +61,7 @@ type xrayConfigAPI struct {
 // no formato "127.0.0.1:<porta>". Procura o inbound cuja tag corresponde à tag
 // definida na seção "api" (padrão: "api"). Retorna "" se não encontrado.
 func ResolveXrayAPIAddr() string {
-	for _, path := range xrayConfigPaths {
+	for _, path := range ConfigsXray {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -70,29 +83,54 @@ func ResolveXrayAPIAddr() string {
 	return ""
 }
 
-// ResolveUUID lê o config.json do Xray e retorna o username (campo email)
-// associado ao UUID fornecido. Retorna ("", false) se não encontrado.
+// clientesDoProxy devolve os clientes dos configs do Xray e do V2Ray. ilegivel
+// é true se algum config existe mas não deu para ler.
+func clientesDoProxy() (clientes []clienteProxy, ilegivel bool) {
+	for _, path := range append(append([]string{}, ConfigsXray...), ConfigsV2Ray...) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			ilegivel = ilegivel || !errors.Is(err, os.ErrNotExist)
+			continue
+		}
+		var cfg configClientes
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			log.Printf("[validade] %s: %v", path, err)
+			ilegivel = true
+			continue
+		}
+		for _, inbound := range cfg.Inbounds {
+			clientes = append(clientes, inbound.Settings.Clients...)
+		}
+	}
+	return clientes, ilegivel
+}
+
+// ResolveUUID devolve o login (campo email) do UUID nos configs do Xray e do
+// V2Ray. Devolve ("", false) se não encontrar.
 func ResolveUUID(uuid string) (string, bool) {
 	if !IsUUIDFormat(uuid) {
 		return "", false
 	}
-	normalized := strings.ToLower(strings.TrimSpace(uuid))
-	for _, path := range xrayConfigPaths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var cfg xrayConfigClients
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			continue
-		}
-		for _, inbound := range cfg.Inbounds {
-			for _, client := range inbound.Settings.Clients {
-				if strings.ToLower(client.ID) == normalized && client.Email != "" {
-					return client.Email, true
-				}
-			}
+	clientes, _ := clientesDoProxy()
+	for _, c := range clientes {
+		if strings.EqualFold(c.ID, uuid) && c.Email != "" {
+			return c.Email, true
 		}
 	}
 	return "", false
+}
+
+// clienteDoProxy diz se o nome é de um cliente do Xray ou do V2Ray, pelo UUID
+// ou pelo email. Com um config ilegível não dá para negar, e a resposta é true.
+func clienteDoProxy(nome string) bool {
+	if nome == "" {
+		return false
+	}
+	clientes, ilegivel := clientesDoProxy()
+	for _, c := range clientes {
+		if c.Email == nome || strings.EqualFold(c.ID, nome) {
+			return true
+		}
+	}
+	return ilegivel
 }

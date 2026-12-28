@@ -40,6 +40,17 @@ func (c *DetailUserUseCase) Execute(ctx context.Context, username string) (*Deta
 		return nil, err
 	}
 
+	if user.Inexistente {
+		data, dias := validadeInexistente(time.Now())
+		return &DetailUserOutput{
+			ID:          user.ID,
+			Username:    user.Username,
+			ExpiresAt:   data,
+			ExpiresDays: dias,
+			Limit:       user.Limit,
+		}, nil
+	}
+
 	log.Printf("[details] calling countConnection.ByUsername for %q", user.Username)
 	connections, err := c.countConnection.ByUsername(ctx, user.Username)
 	log.Printf("[details] countConnection returned: connections=%d err=%v", connections, err)

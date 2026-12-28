@@ -5,6 +5,7 @@ import (
 	"log"
 	"regexp"
 
+	"github.com/DemonHunter29/CheckUser/src/data/conta"
 	"github.com/DemonHunter29/CheckUser/src/domain/contract"
 )
 
@@ -22,16 +23,15 @@ func (ssh *sshConnection) SetNext(connection contract.CountConnection) {
 }
 
 func (s *sshConnection) ByUsername(ctx context.Context, username string) (int, error) {
-	cmd := "ps -u " + username
-	result, _ := s.executor.Execute(ctx, cmd)
-	// NÃO propaga erro de `ps`: exit 1 é normal quando o usuário não tem
-	// processos (nenhum sshd spawned). Antes esse erro abortava o chain
-	// inteiro e impedia os counters DTProto/HCP de serem chamados.
-
-	sshdPattern := regexp.MustCompile(`.*sshd`)
-	matches := sshdPattern.FindAllStringSubmatch(result, -1)
-	totalConnections := len(matches)
-	log.Printf("[ssh] ps -u %s: %d sshd process(es)", username, totalConnections)
+	totalConnections := 0
+	if c, ok := conta.BuscarCliente(username); ok {
+		// NÃO propaga erro de `ps`: exit 1 é normal quando o usuário não tem
+		// processos (nenhum sshd spawned). Antes esse erro abortava o chain
+		// inteiro e impedia os counters DTProto/HCP de serem chamados.
+		result, _ := s.executor.Execute(ctx, "ps", "-u", c.UIDTexto())
+		totalConnections = len(sshdNoPs.FindAllString(result, -1))
+		log.Printf("[ssh] ps -u %d (%s): %d sshd process(es)", c.UID, username, totalConnections)
+	}
 	if s.next != nil {
 		count, err := s.next.ByUsername(ctx, username)
 		if err == nil {
@@ -42,18 +42,25 @@ func (s *sshConnection) ByUsername(ctx context.Context, username string) (int, e
 	return totalConnections, nil
 }
 
+var sshdNoPs = regexp.MustCompile(`.*sshd`)
+
+// Kill só vale para conta de cliente que está no passwd.
 func (s *sshConnection) Kill(ctx context.Context, username string) {
-	cmd := "pkill -u " + username + " sshd"
-	_, _ = s.executor.Execute(ctx, cmd)
-	log.Printf("[ssh] kill: encerrando sessões sshd de %s", username)
+	c, ok := conta.BuscarCliente(username)
+	if !ok {
+		log.Printf("[ssh] kill: %q não é conta de cliente, nada a fazer", username)
+		return
+	}
+	if _, err := s.executor.Execute(ctx, "pkill", "-u", c.UIDTexto(), "sshd"); err != nil {
+		log.Printf("[ssh] kill: pkill de %s: %v", username, err)
+	}
 	if s.next != nil {
 		s.next.Kill(ctx, username)
 	}
 }
 
 func (s *sshConnection) All(ctx context.Context) (int, error) {
-	cmd := "ps -ef"
-	result, _ := s.executor.Execute(ctx, cmd)
+	result, _ := s.executor.Execute(ctx, "ps", "-ef")
 	// Tolera erro — se o ps falhar, segue com totalConnections=0 do SSH e
 	// delega pro próximo counter (DTProto/HCP).
 

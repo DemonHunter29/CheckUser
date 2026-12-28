@@ -15,9 +15,8 @@ func NewBashExecutor() contract.Executor {
 	return &bashExecutor{}
 }
 
-func (b *bashExecutor) Execute(ctx context.Context, command string) (string, error) {
-	args := strings.Split(command, " ")
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+func (b *bashExecutor) Execute(ctx context.Context, programa string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, programa, args...)
 
 	result, err := cmd.Output()
 	if err != nil {

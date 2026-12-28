@@ -166,31 +166,6 @@ const HTML_CONTENT = `
             border-radius: 10px;
             font-size: 0.85rem;
         }
-
-        .device-redirect {
-            margin-top: 18px;
-            display: block;
-            text-align: center;
-            text-decoration: none;
-            color: hsl(220 25% 97%);
-            background: linear-gradient(135deg, hsl(217 91% 60%) 0%, hsl(224 76% 48%) 100%);
-            border-radius: 12px;
-            padding: 11px;
-            font-size: 0.85rem;
-            font-weight: 600;
-            letter-spacing: 0.02em;
-            box-shadow:
-                0 1px 0 hsl(220 25% 97% / 0.1) inset,
-                0 4px 16px hsl(217 91% 60% / 0.3);
-            transition: all 0.15s ease;
-        }
-
-        .device-redirect:hover {
-            transform: translateY(-1px);
-            box-shadow:
-                0 1px 0 hsl(220 25% 97% / 0.15) inset,
-                0 6px 24px hsl(217 91% 60% / 0.5);
-        }
     </style>
 </head>
 
@@ -213,8 +188,6 @@ const HTML_CONTENT = `
             </div>
             <div class="details-not-found">Usuário não encontrado</div>
         </div>
-
-        <a class="device-redirect" href="/device">Ver Device IDs</a>
     </div>
     <script>
         let timeout = null

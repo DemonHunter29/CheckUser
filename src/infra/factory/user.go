@@ -27,6 +27,10 @@ const (
 	xrayAPIAddrFallback = "127.0.0.1:1085"
 )
 
+// NovoExecutor cria quem roda os comandos. É uma var para os testes poderem
+// trocar por um executor falso.
+var NovoExecutor = data.NewBashExecutor
+
 // buildCountChain monta a cadeia: SSH → DTProto → HCP → Xray.
 // Cada handler soma sua contagem antes de delegar ao próximo.
 //
@@ -60,7 +64,7 @@ func buildCountChain(executor contract.Executor) contract.CountConnection {
 }
 
 func MakeCheckUserHandler() handler.Handler {
-	executor := data.NewBashExecutor()
+	executor := NovoExecutor()
 	userDAO := dao.NewUserDAO(executor)
 	userRepository := repository.NewSystemUserRepository(userDAO)
 	deviceRepository := repository.NewSQLiteDeviceRepository()
@@ -70,7 +74,7 @@ func MakeCheckUserHandler() handler.Handler {
 }
 
 func MakeCountConnectionsHandler() handler.Handler {
-	executor := data.NewBashExecutor()
+	executor := NovoExecutor()
 	count := buildCountChain(executor)
 	countConnectionCacheService := cache.NewCountConnectionCacheService()
 	countConnectionsUseCase := user_use_case.NewCountConnectionsUseCase(count, countConnectionCacheService)
@@ -78,7 +82,7 @@ func MakeCountConnectionsHandler() handler.Handler {
 }
 
 func MakeDetailsUserHandler() handler.Handler {
-	executor := data.NewBashExecutor()
+	executor := NovoExecutor()
 	userDAO := dao.NewUserDAO(executor)
 	userRepository := repository.NewSystemUserRepository(userDAO)
 	count := buildCountChain(executor)

@@ -41,6 +41,17 @@ func (c *CheckUserUseCase) Execute(ctx context.Context, username, deviceID strin
 		return nil, err
 	}
 
+	if user.Inexistente {
+		data, dias := validadeInexistente(time.Now())
+		return &CheckUserOutput{
+			ID:          user.ID,
+			Username:    user.Username,
+			ExpiresAt:   data,
+			ExpiresDays: dias,
+			Limit:       user.Limit,
+		}, nil
+	}
+
 	device := &entity.Device{
 		ID:       deviceID,
 		Username: username,
@@ -69,9 +80,12 @@ func (c *CheckUserUseCase) Execute(ctx context.Context, username, deviceID strin
 		// Device não registrado acima do limite: sinaliza bloqueio no app.
 		connections = user.Limit + 1
 	} else if deviceExists && connections > user.Limit {
-		// Device registrado acima do limite: expulsa sessões dos outros protocolos
-		// e exibe 02/01 para indicar que havia conflito.
-		c.countConnection.Kill(ctx, username)
+		// Device registrado acima do limite: exibe 02/01 para indicar que havia
+		// conflito. As sessões só são encerradas se o login tem linha própria no
+		// arquivo de limites e o device é dele.
+		if user.LinhaPropria && c.deviceRepository.BelongsTo(ctx, device) {
+			c.countConnection.Kill(ctx, username)
+		}
 		connections = user.Limit + 1
 	}
 

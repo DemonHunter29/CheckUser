@@ -2,16 +2,22 @@ package dao
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"log"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/DemonHunter29/CheckUser/src/data/conta"
 	"github.com/DemonHunter29/CheckUser/src/domain/contract"
 	"github.com/DemonHunter29/CheckUser/src/domain/entity"
 )
+
+// ArquivoUsuarios guarda o limite de conexões, uma linha "login limite" por
+// login. É uma var para os testes poderem trocar o caminho.
+var ArquivoUsuarios = "/root/usuarios.db"
 
 type userDAO struct {
 	executor contract.Executor
@@ -24,71 +30,92 @@ func NewUserDAO(executor contract.Executor) contract.UserDAO {
 }
 
 func (u *userDAO) FindByUsername(ctx context.Context, username string) (*entity.User, error) {
-	id, err := u.getUserID(username)
+	c, err := conta.Buscar(username)
 	if err != nil {
-		id = -1
+		// Só é inexistente quem não está no passwd nem nos clientes do
+		// Xray/V2Ray. Na dúvida, vale a resposta de sempre.
+		if errors.Is(err, conta.ErrNaoExiste) && !clienteDoProxy(username) {
+			return inexistente(username), nil
+		}
+		log.Printf("[validade] sem conta no Linux para %q: %v", username, err)
+		limite, _ := limiteDoArquivo(username)
+		return &entity.User{ID: -1, Username: username, ExpiresAt: semValidade(), Limit: limite}, nil
+	}
+	if !c.Cliente() {
+		return inexistente(username), nil
 	}
 
-	var exibeData, exibeFuso string
-	expiresAt, err := u.getExpirationDate(ctx, username)
+	user := &entity.User{ID: c.UID, Username: username}
+	user.ExpiresAt, err = u.getExpirationDate(ctx, username)
 	if err != nil {
-		expiresAt = time.Now().Add(time.Hour * 24 * 31)
-	} else if d, f, ok := exibicaoDe(username, expiresAt); ok {
-		exibeData, exibeFuso = d, f
+		log.Printf("[validade] chage de %q: %v", username, err)
+		user.ExpiresAt = semValidade()
+	} else if d, f, ok := exibicaoDe(username, user.ExpiresAt); ok {
+		user.ExibeData, user.ExibeFuso = d, f
 	}
-
-	limit := u.getConnectionLimit(ctx, username)
-
-	user := &entity.User{
-		ID:        id,
-		Username:  username,
-		ExpiresAt: expiresAt,
-		Limit:     limit,
-		ExibeData: exibeData,
-		ExibeFuso: exibeFuso,
-	}
+	user.Limit, user.LinhaPropria = u.getConnectionLimit(ctx, username)
 	return user, nil
 }
 
-func (u *userDAO) getConnectionLimit(ctx context.Context, username string) int {
-	connLimitPattern := regexp.MustCompile(`connection_limit:\s*(\d+)`)
-	phpLimitPattern := regexp.MustCompile(`\|\s*(\d+)`)
-	archivePattern := regexp.MustCompile(fmt.Sprintf(`%s\s+(\d+)`, username))
+func inexistente(username string) *entity.User {
+	return &entity.User{ID: -1, Username: username, Limit: limitePadrao, Inexistente: true}
+}
 
-	vpsOut, _ := u.executeCommand(ctx, fmt.Sprintf("vps view -u %s", username))
-	vpsMatches := connLimitPattern.FindAllStringSubmatch(vpsOut, -1)
+// semValidade é a data de quando não dá para saber a validade.
+func semValidade() time.Time { return time.Now().Add(time.Hour * 24 * 31) }
 
-	limit := 1
-	if len(vpsMatches) > 0 {
-		if n, err := strconv.Atoi(vpsMatches[0][1]); err == nil {
-			limit = n
+const limitePadrao = 1
+
+var (
+	limiteVPS = regexp.MustCompile(`connection_limit:\s*(\d+)`)
+	limitePHP = regexp.MustCompile(`\|\s*(\d+)`)
+	digitos   = regexp.MustCompile(`^\d+`)
+)
+
+// getConnectionLimit devolve o limite do login e se ele tem linha própria no
+// ArquivoUsuarios, que tem a última palavra. O login já tem de ter sido achado
+// no passwd: ele vai como argumento de comando.
+func (u *userDAO) getConnectionLimit(ctx context.Context, username string) (int, bool) {
+	if limite, ok := limiteDoArquivo(username); ok {
+		return limite, true
+	}
+	limite := limitePadrao
+	vpsOut, _ := u.executor.Execute(ctx, "vps", "view", "-u", username)
+	if m := limiteVPS.FindStringSubmatch(vpsOut); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			limite = n
 		}
 	}
-
-	phpOut, _ := u.executeCommand(ctx, fmt.Sprintf("php /opt/DragonCore/menu.php printlim2 %s", username))
-	phpMatches := phpLimitPattern.FindAllStringSubmatch(phpOut, -1)
-
-	if len(phpMatches) > 0 {
-		if n, err := strconv.Atoi(phpMatches[0][1]); err == nil {
-			limit = n
+	phpOut, _ := u.executor.Execute(ctx, "php", "/opt/DragonCore/menu.php", "printlim2", username)
+	if m := limitePHP.FindStringSubmatch(phpOut); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			limite = n
 		}
 	}
+	return limite, false
+}
 
-	data, err := os.ReadFile("/root/usuarios.db")
-	if err == nil {
-		if archMatches := archivePattern.FindStringSubmatch(string(data)); len(archMatches) > 1 {
-			if n, err := strconv.Atoi(archMatches[1]); err == nil {
-				limit = n
-			}
+// limiteDoArquivo lê o limite da linha do login no ArquivoUsuarios, por
+// comparação exata com o primeiro campo.
+func limiteDoArquivo(username string) (int, bool) {
+	dados, err := os.ReadFile(ArquivoUsuarios)
+	if err != nil {
+		return limitePadrao, false
+	}
+	for _, linha := range strings.Split(string(dados), "\n") {
+		campos := strings.Fields(linha)
+		if len(campos) < 2 || campos[0] != username {
+			continue
+		}
+		if n, err := strconv.Atoi(digitos.FindString(campos[1])); err == nil {
+			return n, true
 		}
 	}
-
-	return limit
+	return limitePadrao, false
 }
 
 func (u *userDAO) getExpirationDate(ctx context.Context, username string) (time.Time, error) {
-	command := fmt.Sprintf("chage -l %s", username)
-	output, err := u.executor.Execute(ctx, command)
+	output, err := u.executor.Execute(ctx, "chage", "-l", "--", username)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -104,27 +131,4 @@ func (u *userDAO) getExpirationDate(ctx context.Context, username string) (time.
 	}
 
 	return expirationDate, nil
-}
-
-func (u *userDAO) getUserID(username string) (int, error) {
-	data, err := os.ReadFile("/etc/passwd")
-	if err != nil {
-		return -1, err
-	}
-
-	pattern := regexp.MustCompile(fmt.Sprintf(`%s\:.*?\:(\d+)\:.*`, username))
-	matches := pattern.FindStringSubmatch(string(data))
-	if len(matches) < 2 {
-		return -1, nil
-	}
-
-	return strconv.Atoi(matches[1])
-}
-
-func (u *userDAO) executeCommand(ctx context.Context, command string) (string, error) {
-	output, err := u.executor.Execute(ctx, command)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(output), nil
 }

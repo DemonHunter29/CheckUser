@@ -19,7 +19,11 @@ func isRoot() bool {
 	return os.Geteuid() == 0
 }
 
-func dbURI() string {
+// ArquivoDB é o banco dos aparelhos. É uma var para os testes poderem trocar o
+// caminho.
+var ArquivoDB = caminhoPadraoDB()
+
+func caminhoPadraoDB() string {
 	uri := `./db.sqlite3`
 	if isRoot() {
 		uri = `/root/db.sqlite3`
@@ -37,7 +41,7 @@ type SQLiteDeviceRepository struct {
 }
 
 func NewSQLiteDeviceRepository() contract.DeviceRepository {
-	db, err := sql.Open("sqlite3", dbURI())
+	db, err := sql.Open("sqlite3", ArquivoDB)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -68,6 +72,12 @@ func (r *SQLiteDeviceRepository) Exists(ctx context.Context, device *entity.Devi
 		return false
 	}
 	return count > 0
+}
+
+func (r *SQLiteDeviceRepository) BelongsTo(ctx context.Context, device *entity.Device) bool {
+	var count int
+	err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE id = ? AND username = ?", device.ID, device.Username).Scan(&count)
+	return err == nil && count > 0
 }
 
 func (r *SQLiteDeviceRepository) ListByUsername(ctx context.Context, username string) ([]*entity.Device, error) {
@@ -125,17 +135,8 @@ func (r *SQLiteDeviceRepository) CountByUsername(ctx context.Context, username s
 	return count, nil
 }
 
-func (r *SQLiteDeviceRepository) CountAll(ctx context.Context) (int, error) {
-	var count int
-	err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices").Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 func DeleteDB() {
-	db, err := sql.Open("sqlite3", dbURI())
+	db, err := sql.Open("sqlite3", ArquivoDB)
 	if err != nil {
 		log.Fatal(err)
 	}

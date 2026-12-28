@@ -12,9 +12,6 @@ por usuário.
 | GET    | `/check/:username?deviceId=X`   | Valida usuário + registra device, devolve contadores |
 | GET    | `/details/:username`            | Detalhes do usuário                                  |
 | GET    | `/count`                        | Total de conexões ativas                             |
-| GET    | `/devices/list`                 | Lista todos os devices                               |
-| GET    | `/devices/list/:username`       | Lista devices de um usuário                          |
-| GET    | `/devices/count`                | Total de devices                                     |
 
 Resposta de `/check/`:
 

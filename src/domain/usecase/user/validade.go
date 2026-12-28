@@ -36,6 +36,11 @@ func Validade(u *entity.User, now time.Time) (string, int) {
 	return data, int(dia.Sub(hoje).Hours()/24) + 1
 }
 
+// validadeInexistente é a resposta para login que não existe: vencido ontem.
+func validadeInexistente(now time.Time) (string, int) {
+	return now.In(carregarFuso("")).AddDate(0, 0, -1).Format("02/01/2006"), 0
+}
+
 func carregarFuso(nome string) *time.Location {
 	if nome != "" && nome != "Local" {
 		if loc, err := time.LoadLocation(nome); err == nil {
